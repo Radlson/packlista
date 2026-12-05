@@ -9,8 +9,8 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Packlista">
-  <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f0f10" media="(prefers-color-scheme: dark)">
   <title>Packlista</title>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="apple-touch-icon.png" sizes="180x180">
@@ -18,33 +18,35 @@
   <style>
     :root {
       color-scheme: light;
-      --bg: #f2f2f7;
-      --card: #ffffff;
-      --text: #1c1c1e;
-      --secondary: #6c6c70;
-      --sep: rgba(60, 60, 67, 0.16);
-      --yellow: #ffcc00;
-      --ink: #1c1c1e;
-      --press: rgba(0, 0, 0, 0.05);
-      --danger: #ff3b30;
-      --danger-bg: rgba(255, 59, 48, 0.12);
-      --shadow: rgba(0, 0, 0, 0.18);
+      --bg: #fafaf9;
+      --text: #1b1b1c;
+      --secondary: #86868b;
+      --sep: rgba(0, 0, 0, 0.09);
+      --accent: #1f8a5b;
+      --on-accent: #ffffff;
+      --press: rgba(0, 0, 0, 0.045);
+      --danger: #d6372d;
+      --danger-bg: rgba(214, 55, 45, 0.1);
+      --shadow: rgba(0, 0, 0, 0.28);
+      --sheet: #ffffff;
+      --warn: #d98a00;
     }
 
     @media (prefers-color-scheme: dark) {
       :root {
         color-scheme: dark;
-        --bg: #000000;
-        --card: #1c1c1e;
-        --text: #f2f2f7;
-        --secondary: #8e8e93;
-        --sep: rgba(84, 84, 88, 0.65);
-        --yellow: #ffd60a;
-        --ink: #1c1c1e;
+        --bg: #0f0f10;
+        --text: #ececee;
+        --secondary: #7f7f86;
+        --sep: rgba(255, 255, 255, 0.09);
+        --accent: #3fbf88;
+        --on-accent: #08150f;
         --press: rgba(255, 255, 255, 0.06);
-        --danger: #ff453a;
-        --danger-bg: rgba(255, 69, 58, 0.16);
-        --shadow: rgba(0, 0, 0, 0.5);
+        --danger: #ff6259;
+        --danger-bg: rgba(255, 98, 89, 0.14);
+        --shadow: rgba(0, 0, 0, 0.6);
+        --sheet: #1b1b1d;
+        --warn: #f0a928;
       }
     }
 
@@ -55,9 +57,10 @@
       min-height: 100%;
       background: var(--bg);
       color: var(--text);
-      font: 17px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font: 15.5px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       -webkit-text-size-adjust: 100%;
       -webkit-tap-highlight-color: transparent;
+      -webkit-font-smoothing: antialiased;
     }
 
     button, input {
@@ -76,45 +79,46 @@
       position: sticky;
       top: 0;
       z-index: 5;
-      padding: calc(env(safe-area-inset-top, 0px) + 18px) 0 0;
+      padding: calc(env(safe-area-inset-top, 0px) + 10px) 0 0;
       background: var(--bg);
     }
 
     .wrap {
       width: min(480px, 100%);
       margin: 0 auto;
-      padding: 0 16px;
+      padding: 0 18px;
     }
 
     .title-row {
       display: flex;
-      align-items: flex-start;
+      align-items: center;
       justify-content: space-between;
       gap: 12px;
+      min-height: 36px;
     }
 
     h1 {
       margin: 0;
-      font-size: 34px;
-      line-height: 1.05;
-      letter-spacing: -0.025em;
-      font-weight: 700;
+      font-size: 17px;
+      line-height: 1.2;
+      letter-spacing: -0.01em;
+      font-weight: 650;
     }
 
     #edit-toggle {
       flex: none;
-      margin-top: 4px;
-      padding: 8px 14px;
-      border-radius: 999px;
-      background: var(--card);
-      font-size: 16px;
-      font-weight: 600;
+      min-height: 36px;
+      margin-right: -8px;
+      padding: 0 8px;
+      color: var(--secondary);
+      font-size: 14px;
+      font-weight: 500;
       cursor: pointer;
     }
 
     #edit-toggle[aria-pressed="true"] {
-      background: var(--yellow);
-      color: var(--ink);
+      color: var(--accent);
+      font-weight: 600;
     }
 
     .count-row {
@@ -122,104 +126,124 @@
       align-items: baseline;
       justify-content: space-between;
       gap: 12px;
-      margin: 4px 0 14px;
+      margin: 0 0 8px;
     }
 
     #sync {
       flex: none;
       color: var(--secondary);
-      font-size: 12px;
-      opacity: 0.85;
+      font-size: 11.5px;
       white-space: nowrap;
     }
 
     #sync::before {
       content: "";
       display: inline-block;
-      width: 6px;
-      height: 6px;
+      width: 5px;
+      height: 5px;
       margin-right: 5px;
       border-radius: 50%;
       vertical-align: 1px;
-      background: #34c759;
+      background: var(--accent);
     }
 
-    #sync[data-s="busy"]::before { background: var(--yellow); }
-    #sync[data-s="offline"]::before { background: #ff9500; }
+    #sync[data-s="busy"]::before { background: var(--secondary); }
+    #sync[data-s="offline"]::before { background: var(--warn); }
     #sync[data-s="error"]::before { background: var(--danger); }
 
     #count {
       margin: 0;
       color: var(--secondary);
-      font-size: 15px;
-      font-weight: 500;
+      font-size: 12.5px;
       font-variant-numeric: tabular-nums;
     }
 
     .meter {
-      height: 3px;
-      border-radius: 2px;
+      height: 2px;
       background: var(--sep);
       overflow: hidden;
-      margin-bottom: 2px;
     }
 
     .meter > span {
       display: block;
       height: 100%;
       width: 0%;
-      background: var(--yellow);
-      border-radius: 2px;
+      background: var(--accent);
+      transition: width 0.25s ease;
     }
 
-    main { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 28px); }
+    main { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 24px); }
 
-    section { margin-top: 22px; }
+    section { margin-top: 18px; }
 
     .section-head {
       display: flex;
       align-items: center;
       gap: 4px;
-      min-height: 28px;
-      margin: 0 0 7px;
+      min-height: 30px;
     }
 
     .section-head h2 {
       flex: 1;
-      margin: 0 0 0 16px;
+      margin: 0;
       color: var(--secondary);
-      font-size: 13px;
+      font-size: 11px;
       font-weight: 600;
-      letter-spacing: 0.04em;
+      letter-spacing: 0.09em;
       text-transform: uppercase;
     }
 
+    .hint {
+      margin: 10px 0 0;
+      color: var(--secondary);
+      font-size: 12px;
+    }
+
     .card {
-      background: var(--card);
-      border-radius: 12px;
       overflow: hidden;
+      border-top: 0.5px solid var(--sep);
     }
 
     .row {
+      position: relative;
       width: 100%;
       display: flex;
       align-items: center;
-      gap: 12px;
-      min-height: 50px;
-      padding: 11px 16px;
+      gap: 11px;
+      min-height: 40px;
+      padding: 6px 0;
       text-align: left;
       cursor: pointer;
       border-bottom: 0.5px solid var(--sep);
+      touch-action: pan-y;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+      transition: transform 0.18s ease, padding-left 0.18s ease, background-color 0.12s ease;
     }
 
-    .card .row:last-child { border-bottom: 0; }
-
-    .row.sub { padding-left: 48px; }
+    .row.sub { padding-left: 27px; }
 
     .row:active { background: var(--press); }
 
+    .row.drag {
+      transition: none;
+      background: var(--press);
+    }
+
+    .row.armed .label { color: var(--accent); }
+
+    .row.nudge { animation: nudge 0.2s ease-out; }
+
+    @keyframes nudge {
+      from { transform: translateX(var(--from, 0px)); opacity: 0.55; }
+      to { transform: none; opacity: 1; }
+    }
+
     body.editing .row {
       cursor: default;
+      padding-top: 1px;
+      padding-bottom: 1px;
     }
 
     body.editing .row:active { background: transparent; }
@@ -233,27 +257,29 @@
     .del:focus-visible,
     .add-btn:focus-visible,
     .add-box input:focus-visible {
-      outline: 2px solid var(--yellow);
-      outline-offset: -2px;
+      outline: 1.5px solid var(--accent);
+      outline-offset: -1.5px;
     }
 
     .box {
-      width: 26px;
-      height: 26px;
+      width: 18px;
+      height: 18px;
       border-radius: 50%;
-      border: 2px solid var(--yellow);
+      border: 1.5px solid var(--secondary);
       display: grid;
       place-items: center;
       flex: none;
-      color: var(--ink);
+      color: var(--on-accent);
       background: transparent;
+      transition: background-color 0.12s ease, border-color 0.12s ease;
     }
-
-    .row.sub .box { width: 22px; height: 22px; }
 
     .box svg { display: block; opacity: 0; }
 
-    .row[aria-pressed="true"] .box { background: var(--yellow); }
+    .row[aria-pressed="true"] .box {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
 
     .row[aria-pressed="true"] .box svg { opacity: 1; }
 
@@ -262,77 +288,84 @@
     .row[aria-pressed="true"] .label {
       color: var(--secondary);
       text-decoration: line-through;
-      text-decoration-thickness: 1.5px;
+      text-decoration-thickness: 1px;
     }
 
     .del {
       flex: none;
-      width: 44px;
-      height: 44px;
-      margin-right: -8px;
-      border-radius: 12px;
+      width: 38px;
+      height: 38px;
+      margin-right: -9px;
+      border-radius: 8px;
       color: var(--danger);
-      font-size: 28px;
-      font-weight: 400;
+      font-size: 22px;
+      font-weight: 300;
       line-height: 1;
       cursor: pointer;
       display: grid;
       place-items: center;
     }
 
-    .section-head .del { margin-right: 4px; }
+    .section-head .del { margin-right: -9px; }
 
     .del:active { background: var(--danger-bg); }
 
     .add-box {
       display: flex;
-      flex-direction: column;
+      align-items: center;
       gap: 8px;
-      margin-top: 8px;
+      margin-top: 4px;
     }
 
     .add-box input {
-      width: 100%;
-      min-height: 44px;
-      padding: 10px 14px;
+      flex: 1;
+      min-width: 0;
+      min-height: 38px;
+      padding: 6px 0;
       border: 0;
-      border-radius: 12px;
-      background: var(--card);
+      border-radius: 0;
+      border-bottom: 0.5px solid var(--sep);
+      background: transparent;
+      font-size: 16px;
       -webkit-appearance: none;
       appearance: none;
     }
 
+    .add-box input::placeholder { color: var(--secondary); }
+
+    .add-box input:focus-visible { outline: 0; border-bottom-color: var(--accent); }
+
     .add-btn {
-      width: 100%;
-      min-height: 44px;
-      padding: 10px 14px;
-      border-radius: 12px;
-      background: var(--card);
+      flex: none;
+      min-height: 38px;
+      margin-right: -8px;
+      padding: 0 8px;
+      color: var(--accent);
+      font-size: 14px;
       font-weight: 600;
       cursor: pointer;
     }
 
     .add-btn:active { background: var(--press); }
 
-    .add-heading { margin-top: 28px; }
+    .add-heading { margin-top: 22px; }
 
-    .reset-wrap { margin-top: 28px; }
+    .reset-wrap { margin-top: 26px; text-align: center; }
 
     .reset {
-      width: 100%;
-      min-height: 50px;
-      padding: 14px 16px;
-      text-align: center;
-      color: var(--danger);
-      font-weight: 600;
-      font-size: 17px;
+      min-height: 40px;
+      padding: 0 14px;
+      border-radius: 8px;
+      color: var(--secondary);
+      font-weight: 500;
+      font-size: 14px;
       cursor: pointer;
     }
 
     .reset:active { background: var(--press); }
 
     .reset:disabled {
-      opacity: 0.35;
+      opacity: 0.4;
       cursor: default;
     }
 
@@ -355,37 +388,37 @@
     .overlay[hidden] { display: none; }
 
     .sheet {
-      width: min(420px, 100%);
-      background: var(--card);
+      width: min(380px, 100%);
+      background: var(--sheet);
       color: var(--text);
-      border-radius: 14px;
-      padding: 22px 16px 14px;
+      border-radius: 12px;
+      padding: 18px 16px 12px;
       text-align: center;
     }
 
     .sheet h2 {
       margin: 0;
-      font-size: 17px;
-      font-weight: 700;
-      letter-spacing: -0.01em;
+      font-size: 15.5px;
+      font-weight: 650;
     }
 
     .sheet p {
-      margin: 6px 0 0;
+      margin: 4px 0 0;
       color: var(--secondary);
-      font-size: 15px;
+      font-size: 13.5px;
     }
 
     .actions {
       display: flex;
       gap: 8px;
-      margin-top: 18px;
+      margin-top: 16px;
     }
 
     .actions button {
       flex: 1;
-      min-height: 48px;
-      border-radius: 12px;
+      min-height: 40px;
+      border-radius: 8px;
+      font-size: 14.5px;
       font-weight: 600;
       background: var(--press);
       cursor: pointer;
@@ -406,47 +439,54 @@
     #gate[hidden],
     #app[hidden] { display: none; }
 
-    .login h1 { margin-bottom: 28px; }
+    .login h1 { margin-bottom: 22px; font-size: 17px; }
 
     .login-label {
       display: block;
-      margin: 0 0 8px;
-      font-size: 15px;
+      margin: 0 0 2px;
+      color: var(--secondary);
+      font-size: 11px;
       font-weight: 600;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
     }
 
     #password {
       width: 100%;
-      min-height: 50px;
-      padding: 14px 16px;
+      min-height: 42px;
+      padding: 8px 0;
       border: 0;
-      border-radius: 12px;
-      background: var(--card);
+      border-radius: 0;
+      border-bottom: 0.5px solid var(--sep);
+      background: transparent;
+      font-size: 16px;
       -webkit-appearance: none;
       appearance: none;
     }
 
+    #password:focus-visible { outline: 0; border-bottom-color: var(--accent); }
+
     #error {
-      margin: 12px 0 0;
+      margin: 10px 0 0;
       color: var(--danger);
-      font-size: 15px;
-      font-weight: 500;
+      font-size: 13px;
     }
 
     #error[hidden] { display: none; }
 
     #login {
       width: 100%;
-      min-height: 50px;
-      margin-top: 16px;
-      border-radius: 12px;
-      background: var(--yellow);
-      color: var(--ink);
-      font-weight: 700;
+      min-height: 42px;
+      margin-top: 18px;
+      border-radius: 8px;
+      background: var(--accent);
+      color: var(--on-accent);
+      font-size: 15px;
+      font-weight: 600;
       cursor: pointer;
     }
 
-    #login:active { filter: brightness(0.95); }
+    #login:active { filter: brightness(0.94); }
 
     #login:disabled {
       opacity: 0.55;
@@ -458,7 +498,7 @@
     }
 
     @media (prefers-reduced-motion: reduce) {
-      * { transition: none !important; }
+      * { transition: none !important; animation: none !important; }
     }
   </style>
 </head>
@@ -517,7 +557,7 @@
     const CACHE_KEY = "packlista-cache";    /* encrypted last known server state */
     const PENDING_KEY = "packlista-pending"; /* encrypted queue of unsent changes */
     const AUTH_TTL = 30 * 24 * 60 * 60 * 1000;
-    const CHECK = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M5 12.5 9.2 16.8 19 7.2" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const CHECK = '<svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true"><path d="M5 12.5 9.2 16.8 19 7.2" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
     let sections = [];          /* what is shown: base state + pending changes */
     let ids = [];
@@ -610,6 +650,15 @@
           break;
         case "reset":
           state.checked = {};
+          break;
+        case "setSub":
+          for (const s of state.sections) {
+            const item = s.items.find((it) => it.id === op.id);
+            if (item) {
+              if (op.sub) item.sub = true;
+              else delete item.sub;
+            }
+          }
           break;
         case "addItem": {
           const section = state.sections.find((s) => s.id === op.sid);
@@ -1016,7 +1065,7 @@
       const list = document.getElementById("list");
       renderedSig = JSON.stringify(sections);
       setEditing(editing);
-      list.innerHTML = sections.map((section) => {
+      list.innerHTML = (editing ? '<p class="hint">Svep höger på en rad för att dra in/ut</p>' : "") + sections.map((section) => {
         const rows = section.items.map((item) => {
           const on = !!checked[item.id];
           const del = editing
@@ -1045,7 +1094,7 @@
         const addRow = editing
           ? '<div class="add-box">' +
               '<input type="text" enterkeyhint="done" autocapitalize="sentences" autocomplete="off" maxlength="80" aria-label="Ny rad" placeholder="Ny rad" data-add-item="' + esc(section.id) + '">' +
-              '<button type="button" class="add-btn" data-add-item-btn="' + esc(section.id) + '">Lägg till rad</button>' +
+              '<button type="button" class="add-btn" data-add-item-btn="' + esc(section.id) + '">Lägg till</button>' +
             "</div>"
           : "";
 
@@ -1060,17 +1109,35 @@
         (editing
           ? '<div class="add-box add-heading">' +
               '<input type="text" id="new-heading" enterkeyhint="done" autocapitalize="sentences" autocomplete="off" maxlength="40" aria-label="Ny rubrik" placeholder="Ny rubrik">' +
-              '<button type="button" class="add-btn" id="add-heading">Lägg till rubrik</button>' +
+              '<button type="button" class="add-btn" id="add-heading">Lägg till</button>' +
             "</div>"
           : "") +
         '<div class="reset-wrap"><div class="card"><button type="button" class="reset" id="reset">Bocka ur allt</button></div></div>';
 
       list.querySelectorAll("button.row").forEach((button) => {
         button.addEventListener("click", () => {
+          if (Date.now() < suppressClickUntil) return; /* this click is the end of a swipe */
           const id = button.dataset.id;
           dispatch({ type: "tick", id, on: !checked[id] });
         });
+        button.addEventListener("keydown", (event) => {
+          if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+            event.preventDefault();
+            setSub(button.dataset.id, event.key === "ArrowRight");
+          }
+        });
       });
+
+      list.querySelectorAll(".row").forEach(bindSwipe);
+
+      if (nudge) {
+        const target = [...list.querySelectorAll(".row")].find((row) => row.dataset.id === nudge.id);
+        if (target) {
+          target.style.setProperty("--from", nudge.from + "px");
+          target.classList.add("nudge");
+        }
+        nudge = null;
+      }
 
       list.querySelectorAll("[data-del-item]").forEach((button) => {
         button.addEventListener("click", () => deleteItem(button.getAttribute("data-del-item")));
@@ -1111,6 +1178,74 @@
         const el = document.querySelector(focusSel);
         if (el) el.focus();
       }
+    }
+
+    /* ---------- swipe right on a row: indent / outdent ---------- */
+
+    const SWIPE_MIN = 50;       /* px of horizontal travel needed */
+    const SWIPE_DOMINANCE = 1.5; /* horizontal must beat vertical by this factor */
+    const SWIPE_MAX_PULL = 84;  /* how far the row follows the finger */
+    let suppressClickUntil = 0;
+    let nudge = null;
+
+    function setSub(id, sub) {
+      let item = null;
+      for (const s of sections) for (const it of s.items) if (it.id === id) item = it;
+      if (!item || !!item.sub === !!sub) return;
+      nudge = { id, from: sub ? -14 : 14 };
+      dispatch({ type: "setSub", id, sub: !!sub });
+    }
+
+    function bindSwipe(row) {
+      let pid = null, sx = 0, sy = 0, dx = 0, dy = 0, mode = null;
+
+      function finish(commit) {
+        if (pid === null) return;
+        const was = mode;
+        const id = row.dataset.id;
+        pid = null;
+        mode = null;
+        if (was !== "h") return;
+        suppressClickUntil = Date.now() + 150;
+        row.classList.remove("drag", "armed");
+        row.style.transform = "";
+        if (commit && dx >= SWIPE_MIN && Math.abs(dx) > Math.abs(dy) * SWIPE_DOMINANCE) {
+          let item = null;
+          for (const s of sections) for (const it of s.items) if (it.id === id) item = it;
+          if (item) setSub(id, !item.sub);
+        }
+      }
+
+      row.addEventListener("pointerdown", (event) => {
+        if (event.pointerType === "mouse" && event.button !== 0) return;
+        if (event.target.closest && event.target.closest(".del")) return;
+        pid = event.pointerId;
+        sx = event.clientX;
+        sy = event.clientY;
+        dx = dy = 0;
+        mode = null;
+      });
+
+      row.addEventListener("pointermove", (event) => {
+        if (event.pointerId !== pid) return;
+        dx = event.clientX - sx;
+        dy = event.clientY - sy;
+        if (mode === null) {
+          if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+          mode = Math.abs(dx) > Math.abs(dy) * SWIPE_DOMINANCE ? "h" : "v";
+          if (mode === "h") {
+            /* touch pointers are captured implicitly; a mouse needs it so the drag survives leaving the row */
+            if (event.pointerType === "mouse") { try { row.setPointerCapture(pid); } catch { /* ignore */ } }
+            row.classList.add("drag");
+          }
+        }
+        if (mode !== "h") return;
+        row.style.transform = "translateX(" + Math.max(0, Math.min(dx, SWIPE_MAX_PULL)) + "px)";
+        row.classList.toggle("armed", dx >= SWIPE_MIN && Math.abs(dx) > Math.abs(dy) * SWIPE_DOMINANCE);
+      });
+
+      row.addEventListener("pointerup", (event) => { if (event.pointerId === pid) finish(true); });
+      row.addEventListener("pointercancel", (event) => { if (event.pointerId === pid) finish(false); });
     }
 
     function addItem(sectionId) {
