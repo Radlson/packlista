@@ -86,12 +86,35 @@
       padding: 0 16px;
     }
 
+    .title-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
     h1 {
       margin: 0;
       font-size: 34px;
       line-height: 1.05;
       letter-spacing: -0.025em;
       font-weight: 700;
+    }
+
+    #edit-toggle {
+      flex: none;
+      margin-top: 4px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: var(--card);
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    #edit-toggle[aria-pressed="true"] {
+      background: var(--yellow);
+      color: var(--ink);
     }
 
     #count {
@@ -122,8 +145,17 @@
 
     section { margin-top: 22px; }
 
-    section h2 {
-      margin: 0 16px 7px;
+    .section-head {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-height: 28px;
+      margin: 0 0 7px;
+    }
+
+    .section-head h2 {
+      flex: 1;
+      margin: 0 0 0 16px;
       color: var(--secondary);
       font-size: 13px;
       font-weight: 600;
@@ -155,11 +187,21 @@
 
     .row:active { background: var(--press); }
 
+    body.editing .row {
+      cursor: default;
+    }
+
+    body.editing .row:active { background: transparent; }
+
     .row:focus-visible,
     .sheet button:focus-visible,
     .reset:focus-visible,
     #login:focus-visible,
-    #password:focus-visible {
+    #password:focus-visible,
+    #edit-toggle:focus-visible,
+    .del:focus-visible,
+    .add-btn:focus-visible,
+    .add-box input:focus-visible {
       outline: 2px solid var(--yellow);
       outline-offset: -2px;
     }
@@ -184,13 +226,64 @@
 
     .row[aria-pressed="true"] .box svg { opacity: 1; }
 
-    .label { flex: 1; }
+    .label { flex: 1; min-width: 0; }
 
     .row[aria-pressed="true"] .label {
       color: var(--secondary);
       text-decoration: line-through;
       text-decoration-thickness: 1.5px;
     }
+
+    .del {
+      flex: none;
+      width: 44px;
+      height: 44px;
+      margin-right: -8px;
+      border-radius: 12px;
+      color: var(--danger);
+      font-size: 28px;
+      font-weight: 400;
+      line-height: 1;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+    }
+
+    .section-head .del { margin-right: 4px; }
+
+    .del:active { background: var(--danger-bg); }
+
+    .add-box {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    .add-box input {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 14px;
+      border: 0;
+      border-radius: 12px;
+      background: var(--card);
+      -webkit-appearance: none;
+      appearance: none;
+    }
+
+    .add-btn {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: var(--card);
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .add-btn:active { background: var(--press); }
+
+    .add-heading { margin-top: 28px; }
 
     .reset-wrap { margin-top: 28px; }
 
@@ -352,7 +445,10 @@
   <div id="app" hidden>
     <header>
       <div class="wrap">
-        <h1>Packlista</h1>
+        <div class="title-row">
+          <h1>Packlista</h1>
+          <button type="button" id="edit-toggle" aria-pressed="false">Redigera</button>
+        </div>
         <p id="count"></p>
         <div class="meter" aria-hidden="true"><span id="meter"></span></div>
       </div>
@@ -378,6 +474,7 @@
 
     const KEY = "packlista-v1";
     const AUTH_KEY = "packlista-auth";
+    const DATA_KEY = "packlista-data";
     const AUTH_TTL = 30 * 24 * 60 * 60 * 1000;
     const CHECK = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M5 12.5 9.2 16.8 19 7.2" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
@@ -385,6 +482,9 @@
     let ids = [];
     let checked = {};
     let hooksBound = false;
+    let aesKey = null;
+    let editing = false;
+    let sheetAction = null;
 
     function b64decode(value) {
       const bin = atob(value);
@@ -400,6 +500,51 @@
       return btoa(bin);
     }
 
+    function newId() {
+      if (crypto.randomUUID) return crypto.randomUUID();
+      const bytes = crypto.getRandomValues(new Uint8Array(16));
+      bytes[6] = (bytes[6] & 0x0f) | 0x40;
+      bytes[8] = (bytes[8] & 0x3f) | 0x80;
+      const hex = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+      return hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" + hex.slice(16, 20) + "-" + hex.slice(20);
+    }
+
+    function normalize(data) {
+      return data.map((section) => {
+        const heading = String(section.heading || "");
+        const items = Array.isArray(section.items) ? section.items : [];
+        return {
+          id: section.id || newId(),
+          heading,
+          items: items.map((item) => {
+            const t = String(item.t || "");
+            const row = { id: item.id || (heading + "|" + t), t };
+            if (item.sub) row.sub = true;
+            return row;
+          }),
+        };
+      });
+    }
+
+    function refreshIds() {
+      ids = [];
+      for (const section of sections) {
+        for (const item of section.items) ids.push(item.id);
+      }
+    }
+
+    function pruneTicks() {
+      const live = new Set(ids);
+      let changed = false;
+      for (const id of Object.keys(checked)) {
+        if (!live.has(id)) {
+          delete checked[id];
+          changed = true;
+        }
+      }
+      if (changed) save();
+    }
+
     async function deriveKey(password, salt, iterations) {
       const material = await crypto.subtle.importKey(
         "raw",
@@ -413,7 +558,7 @@
         material,
         { name: "AES-GCM", length: 256 },
         true,
-        ["decrypt"]
+        ["encrypt", "decrypt"]
       );
     }
 
@@ -426,6 +571,39 @@
       const data = JSON.parse(new TextDecoder().decode(raw));
       if (!Array.isArray(data)) throw new Error("bad payload");
       return data;
+    }
+
+    async function loadSavedList(key) {
+      try {
+        const raw = localStorage.getItem(DATA_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed.iv !== "string" || typeof parsed.ct !== "string") return null;
+        const pt = await crypto.subtle.decrypt(
+          { name: "AES-GCM", iv: b64decode(parsed.iv) },
+          key,
+          b64decode(parsed.ct)
+        );
+        const data = JSON.parse(new TextDecoder().decode(pt));
+        return Array.isArray(data) ? data : null;
+      } catch {
+        return null;
+      }
+    }
+
+    async function saveList() {
+      if (!aesKey || !sections) return;
+      try {
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const ct = new Uint8Array(await crypto.subtle.encrypt(
+          { name: "AES-GCM", iv },
+          aesKey,
+          new TextEncoder().encode(JSON.stringify(sections))
+        ));
+        localStorage.setItem(DATA_KEY, JSON.stringify({ v: 1, iv: b64encode(iv), ct: b64encode(ct) }));
+      } catch {
+        /* private mode */
+      }
     }
 
     function loadChecked() {
@@ -477,7 +655,7 @@
     }
 
     function esc(value) {
-      return value.replace(/[&<>"']/g, (ch) => ({
+      return String(value).replace(/[&<>"']/g, (ch) => ({
         "&": "&amp;",
         "<": "&lt;",
         ">": "&gt;",
@@ -496,29 +674,74 @@
 
     function update() {
       const done = doneCount();
-      document.getElementById("count").textContent = done + " av " + ids.length + " packat";
-      document.getElementById("meter").style.width = (done / ids.length) * 100 + "%";
-      document.getElementById("reset").disabled = done === 0;
+      const total = ids.length;
+      document.getElementById("count").textContent = done + " av " + total + " packat";
+      document.getElementById("meter").style.width = (total ? (done / total) * 100 : 0) + "%";
+      const reset = document.getElementById("reset");
+      if (reset) reset.disabled = done === 0;
     }
 
-    function render() {
+    function setEditing(on) {
+      editing = on;
+      document.body.classList.toggle("editing", editing);
+      const toggle = document.getElementById("edit-toggle");
+      toggle.textContent = editing ? "Klar" : "Redigera";
+      toggle.setAttribute("aria-pressed", editing ? "true" : "false");
+    }
+
+    function render(focusSel) {
       const list = document.getElementById("list");
+      setEditing(editing);
       list.innerHTML = sections.map((section) => {
         const rows = section.items.map((item) => {
-          const id = section.heading + "|" + item.t;
-          const on = !!checked[id];
+          const on = !!checked[item.id];
+          const del = editing
+            ? '<button type="button" class="del" data-del-item="' + esc(item.id) + '" aria-label="Ta bort">×</button>'
+            : "";
+          if (editing) {
+            return (
+              '<div class="row' + (item.sub ? " sub" : "") + (on ? '" aria-pressed="true"' : '"') + ' data-id="' + esc(item.id) + '">' +
+                '<span class="box" aria-hidden="true">' + CHECK + "</span>" +
+                '<span class="label">' + esc(item.t) + "</span>" +
+                del +
+              "</div>"
+            );
+          }
           return (
-            '<button type="button" class="row' + (item.sub ? " sub" : "") + '" data-id="' + esc(id) + '" aria-pressed="' + (on ? "true" : "false") + '">' +
+            '<button type="button" class="row' + (item.sub ? " sub" : "") + '" data-id="' + esc(item.id) + '" aria-pressed="' + (on ? "true" : "false") + '">' +
               '<span class="box" aria-hidden="true">' + CHECK + "</span>" +
               '<span class="label">' + esc(item.t) + "</span>" +
             "</button>"
           );
         }).join("");
-        return "<section><h2>" + esc(section.heading) + '</h2><div class="card">' + rows + "</div></section>";
+
+        const headingDel = editing
+          ? '<button type="button" class="del" data-del-section="' + esc(section.id) + '" aria-label="Ta bort rubrik">×</button>'
+          : "";
+        const addRow = editing
+          ? '<div class="add-box">' +
+              '<input type="text" enterkeyhint="done" autocapitalize="sentences" autocomplete="off" maxlength="80" aria-label="Ny rad" placeholder="Ny rad" data-add-item="' + esc(section.id) + '">' +
+              '<button type="button" class="add-btn" data-add-item-btn="' + esc(section.id) + '">Lägg till rad</button>' +
+            "</div>"
+          : "";
+
+        return (
+          "<section>" +
+            '<div class="section-head"><h2>' + esc(section.heading) + "</h2>" + headingDel + "</div>" +
+            (rows ? '<div class="card">' + rows + "</div>" : "") +
+            addRow +
+          "</section>"
+        );
       }).join("") +
+        (editing
+          ? '<div class="add-box add-heading">' +
+              '<input type="text" id="new-heading" enterkeyhint="done" autocapitalize="sentences" autocomplete="off" maxlength="40" aria-label="Ny rubrik" placeholder="Ny rubrik">' +
+              '<button type="button" class="add-btn" id="add-heading">Lägg till rubrik</button>' +
+            "</div>"
+          : "") +
         '<div class="reset-wrap"><div class="card"><button type="button" class="reset" id="reset">Bocka ur allt</button></div></div>';
 
-      list.querySelectorAll(".row").forEach((button) => {
+      list.querySelectorAll("button.row").forEach((button) => {
         button.addEventListener("click", () => {
           const id = button.dataset.id;
           if (checked[id]) delete checked[id];
@@ -529,15 +752,138 @@
         });
       });
 
-      document.getElementById("reset").addEventListener("click", openSheet);
+      list.querySelectorAll("[data-del-item]").forEach((button) => {
+        button.addEventListener("click", () => deleteItem(button.getAttribute("data-del-item")));
+      });
+
+      list.querySelectorAll("[data-del-section]").forEach((button) => {
+        button.addEventListener("click", () => deleteSection(button.getAttribute("data-del-section")));
+      });
+
+      list.querySelectorAll("[data-add-item-btn]").forEach((button) => {
+        button.addEventListener("click", () => addItem(button.getAttribute("data-add-item-btn")));
+      });
+
+      list.querySelectorAll("input[data-add-item]").forEach((input) => {
+        input.addEventListener("keydown", (event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            addItem(input.getAttribute("data-add-item"));
+          }
+        });
+      });
+
+      const addHeadingBtn = document.getElementById("add-heading");
+      if (addHeadingBtn) {
+        addHeadingBtn.addEventListener("click", addHeading);
+        document.getElementById("new-heading").addEventListener("keydown", (event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            addHeading();
+          }
+        });
+      }
+
+      document.getElementById("reset").addEventListener("click", requestReset);
       update();
+
+      if (focusSel) {
+        const el = document.querySelector(focusSel);
+        if (el) el.focus();
+      }
+    }
+
+    function addItem(sectionId) {
+      const input = document.querySelector("input[data-add-item=\"" + CSS.escape(sectionId) + "\"]");
+      const text = ((input && input.value) || "").trim();
+      if (!text) {
+        if (input) input.focus();
+        return;
+      }
+      const section = sections.find((s) => s.id === sectionId);
+      if (!section) return;
+      section.items.push({ id: newId(), t: text });
+      refreshIds();
+      saveList();
+      render("input[data-add-item=\"" + CSS.escape(sectionId) + "\"]");
+    }
+
+    function addHeading() {
+      const input = document.getElementById("new-heading");
+      const text = ((input && input.value) || "").trim();
+      if (!text) {
+        if (input) input.focus();
+        return;
+      }
+      sections.push({ id: newId(), heading: text, items: [] });
+      saveList();
+      render("#new-heading");
+    }
+
+    function deleteItem(itemId) {
+      for (const section of sections) {
+        const index = section.items.findIndex((item) => item.id === itemId);
+        if (index < 0) continue;
+        section.items.splice(index, 1);
+        if (checked[itemId]) {
+          delete checked[itemId];
+          save();
+        }
+        refreshIds();
+        saveList();
+        render();
+        return;
+      }
+    }
+
+    function deleteSection(sectionId) {
+      const section = sections.find((s) => s.id === sectionId);
+      if (!section) return;
+      const remove = () => {
+        for (const item of section.items) {
+          if (checked[item.id]) delete checked[item.id];
+        }
+        sections = sections.filter((s) => s.id !== sectionId);
+        refreshIds();
+        save();
+        saveList();
+        render();
+      };
+      if (section.items.length === 0) {
+        remove();
+        return;
+      }
+      openSheet(
+        "Ta bort rubrik?",
+        "\u201c" + section.heading + "\u201d och alla rader under den tas bort.",
+        "Ta bort",
+        remove
+      );
+    }
+
+    function requestReset() {
+      if (document.getElementById("reset").disabled) return;
+      openSheet(
+        "Bocka ur allt?",
+        "Alla bockar tas bort inför nästa resa.",
+        "Bocka ur",
+        () => {
+          checked = {};
+          save();
+          document.querySelectorAll(".row").forEach((row) => paint(row, false));
+          update();
+        }
+      );
     }
 
     const overlay = document.getElementById("overlay");
     const app = document.getElementById("app");
 
-    function openSheet() {
-      if (document.getElementById("reset").disabled) return;
+    function openSheet(title, body, confirmLabel, onConfirm) {
+      document.getElementById("sheet-title").textContent = title;
+      document.getElementById("sheet-body").textContent = body;
+      document.getElementById("confirm").textContent = confirmLabel;
+      sheetAction = onConfirm;
       app.setAttribute("inert", "");
       overlay.hidden = false;
       document.getElementById("cancel").focus();
@@ -546,18 +892,21 @@
     function closeSheet() {
       overlay.hidden = true;
       app.removeAttribute("inert");
+      sheetAction = null;
     }
 
     function bindHooks() {
       if (hooksBound) return;
       hooksBound = true;
+      document.getElementById("edit-toggle").addEventListener("click", () => {
+        editing = !editing;
+        render();
+      });
       document.getElementById("cancel").addEventListener("click", closeSheet);
       document.getElementById("confirm").addEventListener("click", () => {
-        checked = {};
-        save();
-        document.querySelectorAll(".row").forEach((button) => paint(button, false));
-        update();
+        const action = sheetAction;
         closeSheet();
+        if (action) action();
       });
       overlay.addEventListener("click", (event) => {
         if (event.target === overlay) closeSheet();
@@ -565,22 +914,37 @@
       document.addEventListener("keydown", (event) => {
         if (event.key === "Escape" && !overlay.hidden) closeSheet();
       });
-      window.addEventListener("storage", (event) => {
-        if (event.key !== KEY || !sections) return;
-        checked = loadChecked();
-        document.querySelectorAll(".row").forEach((button) => paint(button, !!checked[button.dataset.id]));
-        update();
+      window.addEventListener("storage", async (event) => {
+        if (!sections || !aesKey) return;
+        if (event.key === KEY) {
+          checked = loadChecked();
+          pruneTicks();
+          if (!editing) {
+            document.querySelectorAll("button.row").forEach((button) => paint(button, !!checked[button.dataset.id]));
+          }
+          update();
+        }
+        if (event.key === DATA_KEY) {
+          const saved = await loadSavedList(aesKey);
+          if (saved) {
+            sections = normalize(saved);
+            refreshIds();
+            pruneTicks();
+            render();
+          }
+        }
       });
     }
 
-    function unlock(data) {
-      sections = data;
-      ids = [];
-      for (const section of sections) {
-        for (const item of section.items) ids.push(section.heading + "|" + item.t);
-      }
+    async function unlock(data, key) {
+      aesKey = key;
+      const saved = await loadSavedList(key);
+      sections = normalize(saved || data);
+      refreshIds();
       checked = loadChecked();
+      pruneTicks();
       bindHooks();
+      editing = false;
       document.getElementById("gate").hidden = true;
       document.getElementById("app").hidden = false;
       render();
@@ -589,8 +953,7 @@
     function showGate() {
       document.getElementById("app").hidden = true;
       document.getElementById("gate").hidden = false;
-      const field = document.getElementById("password");
-      field.focus();
+      document.getElementById("password").focus();
     }
 
     async function tryRemembered() {
@@ -602,9 +965,9 @@
           b64decode(saved.k),
           { name: "AES-GCM" },
           false,
-          ["decrypt"]
+          ["encrypt", "decrypt"]
         );
-        unlock(await decryptWithKey(key));
+        await unlock(await decryptWithKey(key), key);
         return true;
       } catch {
         clearRemembered();
@@ -623,7 +986,7 @@
         const data = await decryptWithKey(key);
         const raw = await crypto.subtle.exportKey("raw", key);
         rememberKey(raw);
-        unlock(data);
+        await unlock(data, key);
       } catch {
         error.hidden = false;
         document.getElementById("password").focus();
@@ -646,7 +1009,7 @@
     });
 
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("./sw.js").catch(() => {});
+      navigator.serviceWorker.register("./sw.js").then((reg) => { reg.update(); }).catch(() => {});
     }
   </script>
 </body>
