@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex">
-  <meta name="description" content="Packlista. Bocka av det som är packat. Sparad på den här telefonen.">
+  <meta name="description" content="Delad packlista. Bocka av det som är packat.">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -117,8 +117,39 @@
       color: var(--ink);
     }
 
-    #count {
+    .count-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
       margin: 4px 0 14px;
+    }
+
+    #sync {
+      flex: none;
+      color: var(--secondary);
+      font-size: 12px;
+      opacity: 0.85;
+      white-space: nowrap;
+    }
+
+    #sync::before {
+      content: "";
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      margin-right: 5px;
+      border-radius: 50%;
+      vertical-align: 1px;
+      background: #34c759;
+    }
+
+    #sync[data-s="busy"]::before { background: var(--yellow); }
+    #sync[data-s="offline"]::before { background: #ff9500; }
+    #sync[data-s="error"]::before { background: var(--danger); }
+
+    #count {
+      margin: 0;
       color: var(--secondary);
       font-size: 15px;
       font-weight: 500;
@@ -449,7 +480,7 @@
           <h1>Packlista</h1>
           <button type="button" id="edit-toggle" aria-pressed="false">Redigera</button>
         </div>
-        <p id="count"></p>
+        <div class="count-row"><p id="count"></p><span id="sync" role="status" aria-live="off" data-s="busy">Synkar…</span></div>
         <div class="meter" aria-hidden="true"><span id="meter"></span></div>
       </div>
     </header>
@@ -472,19 +503,38 @@
   <script>
     const PAYLOAD = {"v":1,"kdf":"PBKDF2","hash":"SHA-256","iter":200000,"salt":"j0ewpTMm4+4jzkuwiqbuOg==","iv":"AzeWG/RkwoWTsicU","ct":"Bz6SgL8KupEkD3i+fcI7MHZr7/QbEuXjrD1PnlvEVM/p2bWrGrET0AGydMQHsWDPhUxzqXyAMnCC8mdOL9pYrai3cC3ae6gORg8oIpcypseLHnQcjht8ZTPHeNB8926+NbiX3wCWjZgj2JtReUtqN3dvjuMeTWNdneYRMOfyfFl/V1Dj1kP0jTUqe6d1yirTPbVpnNACQzHeVE2sRO8Mhfplu60SbktekQRAeayL6mnYoY6/QAxqwKzgNvTpEp7dhnuGudPxlVomb41690yo0UtKzu/CN5P4us22AIvUDX2s1kbWGibQC4jGgms8JHMtQFLhrpHB/+MILicQMSUJPNb0bYlREZrQEHV8bvAk8/3T95X1g+oaHn02Omcc0anhIuZrCUQYqfUsujAMaPwlr8hVHmy9oDfwOmDm5hVr0EuAXsaYIH+kouXDLt2gx2rZ5udc7WW0P9xRkSXJLZaUnhoAqu42Pm9DRN6jmrisQ9ZL8bKJmF5324a4RdODXKrowrBUI0IICcp38YXqZQtvrhK5neNe4VQlKvkhJxnnyMSlRWhGJ8PTgOsum0PY5xzSDxPpqb1pzwoqrpbCgIfIXt5JVNAHNAZmn/pDJ2opx5Ina7OaSXDO7Q=="};
 
-    const KEY = "packlista-v1";
+    /* Shared storage: Supabase RPC. The URL and the publishable key are public by design.
+       The server only ever sees a hash id and AES-GCM ciphertext. */
+    const SB_URL = "https://ywxxxyginpnrtklmvlwh.supabase.co";
+    const SB_KEY = "sb_publishable_AIyqOH9ZkRw7obmMadeoaA_4ANWmIyP";
+    const ROOM_LABEL = "packlista-room-v1";
+    const POLL_MS = 5000;
+    const REQUEST_TIMEOUT_MS = 10000;
+
+    const KEY = "packlista-v1";            /* legacy ticks (pre-sharing) */
+    const DATA_KEY = "packlista-data";      /* legacy edited list (pre-sharing) */
     const AUTH_KEY = "packlista-auth";
-    const DATA_KEY = "packlista-data";
+    const CACHE_KEY = "packlista-cache";    /* encrypted last known server state */
+    const PENDING_KEY = "packlista-pending"; /* encrypted queue of unsent changes */
     const AUTH_TTL = 30 * 24 * 60 * 60 * 1000;
     const CHECK = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M5 12.5 9.2 16.8 19 7.2" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-    let sections = null;
+    let sections = [];          /* what is shown: base state + pending changes */
     let ids = [];
     let checked = {};
+    let base = null;            /* { version, state:{sections,checked} } last state known from the server */
+    let pending = [];           /* changes not yet saved on the server */
+    let roomId = null;
     let hooksBound = false;
     let aesKey = null;
     let editing = false;
     let sheetAction = null;
+    let renderedSig = null;
+    let syncRunning = false;
+    let syncAgain = false;
+    let syncStatus = "busy";
+    let everSynced = false;
+    let persistChain = Promise.resolve();
 
     function b64decode(value) {
       const bin = atob(value);
@@ -509,12 +559,14 @@
       return hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" + hex.slice(16, 20) + "-" + hex.slice(20);
     }
 
+    /* ---------- data model ---------- */
+
     function normalize(data) {
       return data.map((section) => {
         const heading = String(section.heading || "");
         const items = Array.isArray(section.items) ? section.items : [];
         return {
-          id: section.id || newId(),
+          id: section.id || ("s:" + heading),
           heading,
           items: items.map((item) => {
             const t = String(item.t || "");
@@ -526,24 +578,75 @@
       });
     }
 
-    function refreshIds() {
-      ids = [];
-      for (const section of sections) {
-        for (const item of section.items) ids.push(item.id);
+    function normalizeState(data) {
+      if (Array.isArray(data)) return { sections: normalize(data), checked: {} };
+      if (!data || !Array.isArray(data.sections)) throw new Error("bad state");
+      const state = { sections: normalize(data.sections), checked: {} };
+      const live = new Set();
+      for (const s of state.sections) for (const item of s.items) live.add(item.id);
+      for (const id of Object.keys(data.checked || {})) {
+        if (data.checked[id] && live.has(id)) state.checked[id] = true;
       }
+      return state;
     }
 
-    function pruneTicks() {
-      const live = new Set(ids);
-      let changed = false;
-      for (const id of Object.keys(checked)) {
-        if (!live.has(id)) {
-          delete checked[id];
-          changed = true;
+    function cloneState(state) {
+      return JSON.parse(JSON.stringify(state));
+    }
+
+    function hasItem(state, id) {
+      return state.sections.some((s) => s.items.some((item) => item.id === id));
+    }
+
+    /* Changes are small operations that can be replayed on top of any newer server state,
+       so a conflict never loses an edit and ticks merge per item. */
+    function applyOp(state, op) {
+      switch (op.type) {
+        case "tick":
+          if (hasItem(state, op.id)) {
+            if (op.on) state.checked[op.id] = true;
+            else delete state.checked[op.id];
+          }
+          break;
+        case "reset":
+          state.checked = {};
+          break;
+        case "addItem": {
+          const section = state.sections.find((s) => s.id === op.sid);
+          if (section && !hasItem(state, op.item.id)) section.items.push({ ...op.item });
+          break;
+        }
+        case "addSection":
+          if (!state.sections.some((s) => s.id === op.section.id)) {
+            state.sections.push({ id: op.section.id, heading: op.section.heading, items: [] });
+          }
+          break;
+        case "delItem":
+          for (const s of state.sections) {
+            const index = s.items.findIndex((item) => item.id === op.id);
+            if (index >= 0) s.items.splice(index, 1);
+          }
+          delete state.checked[op.id];
+          break;
+        case "delSection": {
+          const section = state.sections.find((s) => s.id === op.id);
+          if (section) {
+            for (const item of section.items) delete state.checked[item.id];
+            state.sections = state.sections.filter((s) => s.id !== op.id);
+          }
+          break;
         }
       }
-      if (changed) save();
+      return state;
     }
+
+    function applyOps(state, ops) {
+      const next = cloneState(state);
+      for (const op of ops) applyOp(next, op);
+      return next;
+    }
+
+    /* ---------- crypto ---------- */
 
     async function deriveKey(password, salt, iterations) {
       const material = await crypto.subtle.importKey(
@@ -573,40 +676,43 @@
       return data;
     }
 
-    async function loadSavedList(key) {
-      try {
-        const raw = localStorage.getItem(DATA_KEY);
-        if (!raw) return null;
-        const parsed = JSON.parse(raw);
-        if (!parsed || typeof parsed.iv !== "string" || typeof parsed.ct !== "string") return null;
-        const pt = await crypto.subtle.decrypt(
-          { name: "AES-GCM", iv: b64decode(parsed.iv) },
-          key,
-          b64decode(parsed.ct)
-        );
-        const data = JSON.parse(new TextDecoder().decode(pt));
-        return Array.isArray(data) ? data : null;
-      } catch {
-        return null;
-      }
+    /* iv (12 bytes) + ciphertext, base64 */
+    async function encryptJson(value) {
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const ct = new Uint8Array(await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv },
+        aesKey,
+        new TextEncoder().encode(JSON.stringify(value))
+      ));
+      const out = new Uint8Array(iv.length + ct.length);
+      out.set(iv, 0);
+      out.set(ct, iv.length);
+      return b64encode(out);
     }
 
-    async function saveList() {
-      if (!aesKey || !sections) return;
-      try {
-        const iv = crypto.getRandomValues(new Uint8Array(12));
-        const ct = new Uint8Array(await crypto.subtle.encrypt(
-          { name: "AES-GCM", iv },
-          aesKey,
-          new TextEncoder().encode(JSON.stringify(sections))
-        ));
-        localStorage.setItem(DATA_KEY, JSON.stringify({ v: 1, iv: b64encode(iv), ct: b64encode(ct) }));
-      } catch {
-        /* private mode */
-      }
+    async function decryptJson(value) {
+      const bytes = b64decode(value);
+      const pt = await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: bytes.slice(0, 12) },
+        aesKey,
+        bytes.slice(12)
+      );
+      return JSON.parse(new TextDecoder().decode(pt));
     }
 
-    function loadChecked() {
+    async function roomIdFor(rawKey) {
+      const label = new TextEncoder().encode(ROOM_LABEL);
+      const raw = rawKey instanceof Uint8Array ? rawKey : new Uint8Array(rawKey);
+      const joined = new Uint8Array(raw.length + label.length);
+      joined.set(raw, 0);
+      joined.set(label, raw.length);
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", joined));
+      return [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    /* ---------- local storage ---------- */
+
+    function legacyChecked() {
       try {
         const raw = localStorage.getItem(KEY);
         const parsed = raw ? JSON.parse(raw) : {};
@@ -616,11 +722,65 @@
       }
     }
 
-    function save() {
+    async function legacySavedList() {
       try {
-        localStorage.setItem(KEY, JSON.stringify(checked));
+        const raw = localStorage.getItem(DATA_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed.iv !== "string" || typeof parsed.ct !== "string") return null;
+        const pt = await crypto.subtle.decrypt(
+          { name: "AES-GCM", iv: b64decode(parsed.iv) },
+          aesKey,
+          b64decode(parsed.ct)
+        );
+        const data = JSON.parse(new TextDecoder().decode(pt));
+        return Array.isArray(data) ? data : null;
       } catch {
-        /* private mode */
+        return null;
+      }
+    }
+
+    function dropLegacy() {
+      try {
+        localStorage.removeItem(KEY);
+        localStorage.removeItem(DATA_KEY);
+      } catch { /* ignore */ }
+    }
+
+    function persist() {
+      persistChain = persistChain.then(async () => {
+        if (!aesKey || !base) return;
+        try {
+          const cache = await encryptJson({ version: base.version, state: base.state });
+          const queue = await encryptJson(pending);
+          localStorage.setItem(CACHE_KEY, cache);
+          localStorage.setItem(PENDING_KEY, queue);
+        } catch {
+          /* private mode */
+        }
+      }).catch(() => {});
+    }
+
+    async function loadCache() {
+      try {
+        const raw = localStorage.getItem(CACHE_KEY);
+        if (!raw) return null;
+        const data = await decryptJson(raw);
+        if (typeof data.version !== "number") return null;
+        return { version: data.version, state: normalizeState(data.state) };
+      } catch {
+        return null;
+      }
+    }
+
+    async function loadPending() {
+      try {
+        const raw = localStorage.getItem(PENDING_KEY);
+        if (!raw) return [];
+        const data = await decryptJson(raw);
+        return Array.isArray(data) ? data : [];
+      } catch {
+        return [];
       }
     }
 
@@ -653,6 +813,130 @@
         return null;
       }
     }
+
+    /* ---------- sync ---------- */
+
+    function setStatus(kind) {
+      syncStatus = kind;
+      const el = document.getElementById("sync");
+      if (!el) return;
+      el.dataset.s = kind;
+      if (kind === "ok") el.textContent = "Synkad";
+      else if (kind === "busy") el.textContent = "Synkar…";
+      else if (kind === "offline") el.textContent = pending.length ? "Offline · " + pending.length + " osparade" : "Offline";
+      else el.textContent = "Synkfel";
+    }
+
+    async function rpc(name, body) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+      try {
+        const res = await fetch(SB_URL + "/rest/v1/rpc/" + name, {
+          method: "POST",
+          headers: { apikey: SB_KEY, "content-type": "application/json" },
+          body: JSON.stringify(body),
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        if (!res.ok) {
+          const err = new Error("http " + res.status);
+          err.http = true;
+          throw err;
+        }
+        return await res.json();
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    async function adopt(version, data) {
+      if (!data) {
+        /* the shared row does not exist (yet): keep what we have and create it on the next save */
+        base = { version: 0, state: base.state };
+      } else {
+        const state = normalizeState(await decryptJson(data));
+        base = { version, state };
+      }
+      persist();
+      refreshView();
+    }
+
+    async function syncOnce() {
+      let attempts = 0;
+      while (true) {
+        const res = await rpc("get_state", { p_id: roomId, p_known_version: base.version });
+        if (res.version !== base.version) await adopt(res.version, res.data);
+        if (!pending.length && base.version > 0) return;
+
+        /* push: our pending changes replayed on top of the freshest known server state
+           (or, when no shared list exists yet, the seed) */
+        const n = pending.length;
+        const next = applyOps(base.state, pending.slice(0, n));
+        const out = await rpc("save_state", {
+          p_id: roomId,
+          p_data: await encryptJson({ v: 2, sections: next.sections, checked: next.checked }),
+          p_expected_version: base.version,
+        });
+        if (out.ok) {
+          base = { version: out.version, state: next };
+          pending = pending.slice(n);
+          persist();
+          refreshView();
+          if (!pending.length) return;
+        } else {
+          /* someone else saved first: take their state and replay our changes on it */
+          if (++attempts > 8) throw new Error("too many conflicts");
+          await adopt(out.version, out.data);
+        }
+      }
+    }
+
+    async function sync() {
+      if (!roomId || !base) return;
+      if (syncRunning) {
+        syncAgain = true;
+        return;
+      }
+      syncRunning = true;
+      try {
+        do {
+          syncAgain = false;
+          setStatus("busy");
+          try {
+            await syncOnce();
+            everSynced = true;
+            setStatus(pending.length ? "busy" : "ok");
+            dropLegacy();
+          } catch (error) {
+            setStatus(error && error.http ? "error" : "offline");
+            break;
+          }
+        } while (syncAgain);
+      } finally {
+        syncRunning = false;
+      }
+    }
+
+    function dispatch(op) {
+      pending.push(op);
+      persist();
+      refreshView();
+      sync();
+    }
+
+    function startSyncLoop() {
+      setInterval(() => {
+        if (document.visibilityState === "visible") sync();
+      }, POLL_MS);
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") sync();
+      });
+      window.addEventListener("focus", () => sync());
+      window.addEventListener("online", () => sync());
+      window.addEventListener("offline", () => setStatus("offline"));
+    }
+
+    /* ---------- view ---------- */
 
     function esc(value) {
       return String(value).replace(/[&<>"']/g, (ch) => ({
@@ -689,8 +973,48 @@
       toggle.setAttribute("aria-pressed", editing ? "true" : "false");
     }
 
+    /* Recompute what is shown from the server state plus unsent changes. Re-render the
+       list only when its structure changed; otherwise just repaint the ticks. */
+    function refreshView() {
+      if (!base) return;
+      const view = applyOps(base.state, pending);
+      sections = view.sections;
+      checked = view.checked;
+      ids = [];
+      for (const section of sections) for (const item of section.items) ids.push(item.id);
+      const sig = JSON.stringify(sections);
+      if (document.getElementById("app").hidden) return;
+      if (sig !== renderedSig) {
+        renderPreserving();
+      } else {
+        document.querySelectorAll("#list .row").forEach((row) => paint(row, !!checked[row.dataset.id]));
+        update();
+      }
+      if (syncStatus === "offline") setStatus("offline");
+    }
+
+    function renderPreserving() {
+      const values = {};
+      document.querySelectorAll("#list input").forEach((input) => {
+        if (input.value) values[input.id ? "#" + input.id : "i:" + input.getAttribute("data-add-item")] = input.value;
+      });
+      const active = document.activeElement;
+      let focusSel = null;
+      if (active && active.matches && active.matches("#list input")) {
+        focusSel = active.id ? "#" + active.id : "input[data-add-item=\"" + CSS.escape(active.getAttribute("data-add-item")) + "\"]";
+      }
+      render(focusSel);
+      for (const key of Object.keys(values)) {
+        const input = key.startsWith("#")
+          ? document.querySelector(key)
+          : document.querySelector("input[data-add-item=\"" + CSS.escape(key.slice(2)) + "\"]");
+        if (input) input.value = values[key];
+      }
+    }
+
     function render(focusSel) {
       const list = document.getElementById("list");
+      renderedSig = JSON.stringify(sections);
       setEditing(editing);
       list.innerHTML = sections.map((section) => {
         const rows = section.items.map((item) => {
@@ -744,11 +1068,7 @@
       list.querySelectorAll("button.row").forEach((button) => {
         button.addEventListener("click", () => {
           const id = button.dataset.id;
-          if (checked[id]) delete checked[id];
-          else checked[id] = true;
-          save();
-          paint(button, !!checked[id]);
-          update();
+          dispatch({ type: "tick", id, on: !checked[id] });
         });
       });
 
@@ -800,12 +1120,11 @@
         if (input) input.focus();
         return;
       }
-      const section = sections.find((s) => s.id === sectionId);
-      if (!section) return;
-      section.items.push({ id: newId(), t: text });
-      refreshIds();
-      saveList();
-      render("input[data-add-item=\"" + CSS.escape(sectionId) + "\"]");
+      if (!sections.some((s) => s.id === sectionId)) return;
+      input.value = "";
+      dispatch({ type: "addItem", sid: sectionId, item: { id: newId(), t: text } });
+      const again = document.querySelector("input[data-add-item=\"" + CSS.escape(sectionId) + "\"]");
+      if (again) again.focus();
     }
 
     function addHeading() {
@@ -815,40 +1134,20 @@
         if (input) input.focus();
         return;
       }
-      sections.push({ id: newId(), heading: text, items: [] });
-      saveList();
-      render("#new-heading");
+      input.value = "";
+      dispatch({ type: "addSection", section: { id: newId(), heading: text } });
+      const again = document.getElementById("new-heading");
+      if (again) again.focus();
     }
 
     function deleteItem(itemId) {
-      for (const section of sections) {
-        const index = section.items.findIndex((item) => item.id === itemId);
-        if (index < 0) continue;
-        section.items.splice(index, 1);
-        if (checked[itemId]) {
-          delete checked[itemId];
-          save();
-        }
-        refreshIds();
-        saveList();
-        render();
-        return;
-      }
+      dispatch({ type: "delItem", id: itemId });
     }
 
     function deleteSection(sectionId) {
       const section = sections.find((s) => s.id === sectionId);
       if (!section) return;
-      const remove = () => {
-        for (const item of section.items) {
-          if (checked[item.id]) delete checked[item.id];
-        }
-        sections = sections.filter((s) => s.id !== sectionId);
-        refreshIds();
-        save();
-        saveList();
-        render();
-      };
+      const remove = () => dispatch({ type: "delSection", id: sectionId });
       if (section.items.length === 0) {
         remove();
         return;
@@ -867,12 +1166,7 @@
         "Bocka ur allt?",
         "Alla bockar tas bort inför nästa resa.",
         "Bocka ur",
-        () => {
-          checked = {};
-          save();
-          document.querySelectorAll(".row").forEach((row) => paint(row, false));
-          update();
-        }
+        () => dispatch({ type: "reset" })
       );
     }
 
@@ -914,40 +1208,43 @@
       document.addEventListener("keydown", (event) => {
         if (event.key === "Escape" && !overlay.hidden) closeSheet();
       });
+      /* another tab on this device changed the local copy */
       window.addEventListener("storage", async (event) => {
-        if (!sections || !aesKey) return;
-        if (event.key === KEY) {
-          checked = loadChecked();
-          pruneTicks();
-          if (!editing) {
-            document.querySelectorAll("button.row").forEach((button) => paint(button, !!checked[button.dataset.id]));
-          }
-          update();
-        }
-        if (event.key === DATA_KEY) {
-          const saved = await loadSavedList(aesKey);
-          if (saved) {
-            sections = normalize(saved);
-            refreshIds();
-            pruneTicks();
-            render();
-          }
-        }
+        if (!aesKey || !base) return;
+        if (event.key !== CACHE_KEY && event.key !== PENDING_KEY) return;
+        const cache = await loadCache();
+        if (cache) base = cache;
+        pending = await loadPending();
+        refreshView();
       });
     }
 
-    async function unlock(data, key) {
+    /* ---------- start ---------- */
+
+    async function unlock(data, key, rawKey) {
       aesKey = key;
-      const saved = await loadSavedList(key);
-      sections = normalize(saved || data);
-      refreshIds();
-      checked = loadChecked();
-      pruneTicks();
+      roomId = await roomIdFor(rawKey);
+      base = await loadCache();
+      if (!base) {
+        /* first time on this device: seed from the old local copy if there is one, else the default list */
+        const legacy = await legacySavedList();
+        const state = normalizeState(legacy || data);
+        const ticks = legacyChecked();
+        const live = new Set();
+        for (const s of state.sections) for (const item of s.items) live.add(item.id);
+        for (const id of Object.keys(ticks)) if (ticks[id] && live.has(id)) state.checked[id] = true;
+        base = { version: 0, state };
+      }
+      pending = await loadPending();
       bindHooks();
       editing = false;
       document.getElementById("gate").hidden = true;
       document.getElementById("app").hidden = false;
-      render();
+      renderedSig = null;
+      refreshView();
+      setStatus(navigator.onLine === false ? "offline" : "busy");
+      startSyncLoop();
+      sync();
     }
 
     function showGate() {
@@ -960,14 +1257,15 @@
       const saved = loadRemembered();
       if (!saved) return false;
       try {
+        const rawKey = b64decode(saved.k);
         const key = await crypto.subtle.importKey(
           "raw",
-          b64decode(saved.k),
+          rawKey,
           { name: "AES-GCM" },
           false,
           ["encrypt", "decrypt"]
         );
-        await unlock(await decryptWithKey(key), key);
+        await unlock(await decryptWithKey(key), key, rawKey);
         return true;
       } catch {
         clearRemembered();
@@ -984,9 +1282,9 @@
       try {
         const key = await deriveKey(password, b64decode(PAYLOAD.salt), PAYLOAD.iter);
         const data = await decryptWithKey(key);
-        const raw = await crypto.subtle.exportKey("raw", key);
+        const raw = new Uint8Array(await crypto.subtle.exportKey("raw", key));
         rememberKey(raw);
-        await unlock(data, key);
+        await unlock(data, key, raw);
       } catch {
         error.hidden = false;
         document.getElementById("password").focus();

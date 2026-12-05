@@ -1,4 +1,4 @@
-const CACHE = "packlista-v3";
+const CACHE = "packlista-v4";
 const ASSETS = [
   "./",
   "./index.html",
