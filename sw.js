@@ -1,11 +1,11 @@
-const CACHE = "packlista-v6";
+const CACHE = "packlista-v7";
 const ASSETS = [
   "./",
   "./index.html",
   "./manifest.json",
-  "./icon-192.png",
-  "./icon-512.png",
-  "./apple-touch-icon.png",
+  "./icon-bw-192.png",
+  "./icon-bw-512.png",
+  "./icon-bw-180.png",
 ];
 
 self.addEventListener("install", (event) => {
