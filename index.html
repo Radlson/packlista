@@ -200,7 +200,6 @@
     }
 
     .card {
-      overflow: hidden;
       border-top: 0.5px solid var(--sep);
     }
 
@@ -493,6 +492,126 @@
       cursor: default;
     }
 
+
+    /* ---------- edit mode: drag handles, heading inputs, insert-heading ---------- */
+
+    .card { overflow: visible; }
+
+    .grip {
+      display: none;
+      flex: none;
+      width: 34px;
+      height: 38px;
+      margin-left: -10px;
+      place-items: center;
+      color: var(--secondary);
+      touch-action: none;
+      cursor: grab;
+      border-radius: 8px;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+
+    body.editing .grip { display: grid; }
+    .grip:active { cursor: grabbing; background: var(--press); }
+    .grip:focus-visible { outline: 1.5px solid var(--accent); outline-offset: -1.5px; }
+    .section-head .grip { height: 32px; }
+
+    body.editing .row { cursor: default; }
+    body.editing .row.sub .grip { margin-left: 0; }
+
+    .h-input {
+      flex: 1;
+      min-width: 0;
+      min-height: 30px;
+      padding: 4px 0;
+      border: 0;
+      border-bottom: 0.5px solid transparent;
+      border-radius: 0;
+      background: transparent;
+      color: var(--secondary);
+      font-size: 16px;            /* 16px keeps iOS from zooming; scaled down visually */
+      font-weight: 600;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      -webkit-appearance: none;
+      appearance: none;
+    }
+
+    .h-input:focus { border-bottom-color: var(--accent); outline: 0; }
+    .h-input::placeholder { color: var(--secondary); opacity: 0.6; text-transform: none; letter-spacing: 0; font-weight: 500; }
+
+    .ins-head {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      min-height: 26px;
+      margin-top: 10px;
+      color: var(--secondary);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      opacity: 0.85;
+    }
+
+    .ins-head::before,
+    .ins-head::after {
+      content: "";
+      flex: 1;
+      border-top: 0.5px dashed var(--sep);
+    }
+
+    .ins-head:active { color: var(--text); }
+
+    .ins-head.end {
+      min-height: 42px;
+      margin-top: 22px;
+      border: 1px dashed var(--secondary);
+      border-radius: 10px;
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 600;
+      opacity: 0.8;
+    }
+
+    .ins-head.end::before,
+    .ins-head.end::after { display: none; }
+
+    .ins-head:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 1px; }
+
+    /* dragging */
+    .dragging {
+      position: relative;
+      z-index: 4;
+      opacity: 0.92;
+      background: var(--bg);
+      box-shadow: 0 6px 18px var(--shadow);
+      border-radius: 8px;
+      transition: none !important;
+    }
+
+    section.dragging { padding: 0 6px; margin-left: -6px; margin-right: -6px; }
+
+    body.dnd { -webkit-user-select: none; user-select: none; cursor: grabbing; }
+    body.dnd .row { transition: none; }
+
+
+    .drop-line {
+      position: fixed;
+      z-index: 10;
+      height: 2px;
+      border-radius: 1px;
+      background: var(--accent);
+      pointer-events: none;
+    }
+
+    .drop-line[hidden] { display: none; }
+
+    .drop-into { outline: 1.5px dashed var(--accent); outline-offset: 2px; border-radius: 6px; }
+
     @media (min-width: 720px) {
       .overlay { align-items: center; }
     }
@@ -667,9 +786,49 @@
         }
         case "addSection":
           if (!state.sections.some((s) => s.id === op.section.id)) {
-            state.sections.push({ id: op.section.id, heading: op.section.heading, items: [] });
+            const section = { id: op.section.id, heading: op.section.heading, items: [] };
+            /* optional position: before the section "before", else at "index", else at the end */
+            let at = -1;
+            if (op.before) at = state.sections.findIndex((s) => s.id === op.before);
+            if (at < 0 && typeof op.index === "number") at = Math.max(0, Math.min(op.index, state.sections.length));
+            if (at < 0) state.sections.push(section);
+            else state.sections.splice(at, 0, section);
           }
           break;
+        case "renameSection": {
+          const section = state.sections.find((s) => s.id === op.id);
+          if (section && typeof op.heading === "string") section.heading = op.heading;
+          break;
+        }
+        case "moveItem": {
+          /* take the item out, then put it back before "before" in "toSection" (no anchor = end);
+              if that anchor is gone use "index"; if the item or the target section is gone, do nothing */
+          let from = null, fromIndex = -1;
+          for (const s of state.sections) {
+            const i = s.items.findIndex((it) => it.id === op.id);
+            if (i >= 0) { from = s; fromIndex = i; break; }
+          }
+          const dest = state.sections.find((s) => s.id === op.toSection);
+          if (!from || !dest) break;
+          const item = from.items.splice(fromIndex, 1)[0];
+          let at = -1;
+          if (op.before && op.before !== op.id) at = dest.items.findIndex((it) => it.id === op.before);
+          if (at < 0) at = op.before && typeof op.index === "number" ? op.index : dest.items.length;
+          at = Math.max(0, Math.min(at, dest.items.length));
+          dest.items.splice(at, 0, item);
+          break;
+        }
+        case "moveSection": {
+          const fromIndex = state.sections.findIndex((s) => s.id === op.id);
+          if (fromIndex < 0) break;
+          const section = state.sections.splice(fromIndex, 1)[0];
+          let at = -1;
+          if (op.before && op.before !== op.id) at = state.sections.findIndex((s) => s.id === op.before);
+          if (at < 0) at = op.before && typeof op.index === "number" ? op.index : state.sections.length;
+          at = Math.max(0, Math.min(at, state.sections.length));
+          state.sections.splice(at, 0, section);
+          break;
+        }
         case "delItem":
           for (const s of state.sections) {
             const index = s.items.findIndex((item) => item.id === op.id);
@@ -1033,7 +1192,11 @@
       for (const section of sections) for (const item of section.items) ids.push(item.id);
       const sig = JSON.stringify(sections);
       if (document.getElementById("app").hidden) return;
-      if (sig !== renderedSig) {
+      if (dnd) {
+        /* never rebuild the DOM under an active drag; catch up when it ends */
+        deferredRefresh = sig !== renderedSig || deferredRefresh;
+        update();
+      } else if (sig !== renderedSig) {
         renderPreserving();
       } else {
         document.querySelectorAll("#list .row").forEach((row) => paint(row, !!checked[row.dataset.id]));
@@ -1044,20 +1207,30 @@
 
     function renderPreserving() {
       const values = {};
+      const keyOf = (input) => input.hasAttribute("data-heading")
+        ? 'input[data-heading="' + CSS.escape(input.getAttribute("data-heading")) + '"]'
+        : input.id ? "#" + input.id
+        : 'input[data-add-item="' + CSS.escape(input.getAttribute("data-add-item")) + '"]';
       document.querySelectorAll("#list input").forEach((input) => {
-        if (input.value) values[input.id ? "#" + input.id : "i:" + input.getAttribute("data-add-item")] = input.value;
+        /* heading fields follow the synced state unless the user is typing in them */
+        if (input.hasAttribute("data-heading") && input !== document.activeElement) return;
+        if (input.value) values[keyOf(input)] = input.value;
       });
       const active = document.activeElement;
       let focusSel = null;
+      let caret = null;
       if (active && active.matches && active.matches("#list input")) {
-        focusSel = active.id ? "#" + active.id : "input[data-add-item=\"" + CSS.escape(active.getAttribute("data-add-item")) + "\"]";
+        focusSel = keyOf(active);
+        try { caret = [active.selectionStart, active.selectionEnd]; } catch { caret = null; }
       }
       render(focusSel);
       for (const key of Object.keys(values)) {
-        const input = key.startsWith("#")
-          ? document.querySelector(key)
-          : document.querySelector("input[data-add-item=\"" + CSS.escape(key.slice(2)) + "\"]");
+        const input = document.querySelector(key);
         if (input) input.value = values[key];
+      }
+      if (focusSel && caret && !focusHeadingId) {
+        const input = document.querySelector(focusSel);
+        if (input && document.activeElement === input) { try { input.setSelectionRange(caret[0], caret[1]); } catch { /* ignore */ } }
       }
     }
 
@@ -1071,9 +1244,10 @@
           const del = editing
             ? '<button type="button" class="del" data-del-item="' + esc(item.id) + '" aria-label="Ta bort">×</button>'
             : "";
-          if (editing) {
+            if (editing) {
             return (
               '<div class="row' + (item.sub ? " sub" : "") + (on ? '" aria-pressed="true"' : '"') + ' data-id="' + esc(item.id) + '">' +
+                gripHtml("item", item.id, item.t) +
                 '<span class="box" aria-hidden="true">' + CHECK + "</span>" +
                 '<span class="label">' + esc(item.t) + "</span>" +
                 del +
@@ -1091,6 +1265,14 @@
         const headingDel = editing
           ? '<button type="button" class="del" data-del-section="' + esc(section.id) + '" aria-label="Ta bort rubrik">×</button>'
           : "";
+        let headingHtml = editing
+          ? gripHtml("section", section.id, "rubriken " + section.heading) +
+            '<input type="text" class="h-input" enterkeyhint="done" autocapitalize="sentences" autocomplete="off" maxlength="40" aria-label="Rubrik" placeholder="Rubrik" data-heading="' + esc(section.id) + '" value="' + esc(section.heading) + '">'
+          : "<h2>" + esc(section.heading) + "</h2>";
+        if (editing) headingHtml += '<h2 hidden>' + esc(section.heading) + "</h2>";
+        const insertBefore = editing
+          ? '<button type="button" class="ins-head" data-insert-before="' + esc(section.id) + '" aria-label="Lägg till rubrik före ' + esc(section.heading) + '">+ Rubrik</button>'
+          : "";
         const addRow = editing
           ? '<div class="add-box">' +
               '<input type="text" enterkeyhint="done" autocapitalize="sentences" autocomplete="off" maxlength="80" aria-label="Ny rad" placeholder="Ny rad" data-add-item="' + esc(section.id) + '">' +
@@ -1099,18 +1281,18 @@
           : "";
 
         return (
-          "<section>" +
-            '<div class="section-head"><h2>' + esc(section.heading) + "</h2>" + headingDel + "</div>" +
+          insertBefore +
+          '<section data-sid="' + esc(section.id) + '">' +
+            '<div class="section-head">' + headingHtml + headingDel + "</div>" +
             (rows ? '<div class="card">' + rows + "</div>" : "") +
             addRow +
           "</section>"
         );
       }).join("") +
         (editing
-          ? '<div class="add-box add-heading">' +
-              '<input type="text" id="new-heading" enterkeyhint="done" autocapitalize="sentences" autocomplete="off" maxlength="40" aria-label="Ny rubrik" placeholder="Ny rubrik">' +
-              '<button type="button" class="add-btn" id="add-heading">Lägg till</button>' +
-            "</div>"
+          ? '<button type="button" class="ins-head end" id="add-heading-end">+ Rubrik</button>' +
+            '<span hidden><input type="text" id="new-heading" tabindex="-1" aria-hidden="true"><button type="button" id="add-heading" tabindex="-1" aria-hidden="true"></button></span>' +
+            '<p class="hint">Dra i ≡ för att flytta rader och rubriker</p>' 
           : "") +
         '<div class="reset-wrap"><div class="card"><button type="button" class="reset" id="reset">Bocka ur allt</button></div></div>';
 
@@ -1160,25 +1342,325 @@
         });
       });
 
-      const addHeadingBtn = document.getElementById("add-heading");
-      if (addHeadingBtn) {
-        addHeadingBtn.addEventListener("click", addHeading);
-        document.getElementById("new-heading").addEventListener("keydown", (event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            addHeading();
-          }
-        });
-      }
+      if (editing) bindEditControls(list);
+      const legacyAdd = document.getElementById("add-heading");
+      if (legacyAdd) legacyAdd.addEventListener("click", addHeading);
 
       document.getElementById("reset").addEventListener("click", requestReset);
       update();
 
-      if (focusSel) {
+      if (focusSel && !tookFocus) {
         const el = document.querySelector(focusSel);
         if (el) el.focus();
       }
+      tookFocus = false;
     }
+
+
+    /* ---------- edit mode: rename, reorder (drag handles), insert headings ---------- */
+
+    const GRIP = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 8.5h14M5 15.5h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+    let focusHeadingId = null;   /* heading input to focus after the next render */
+    let dnd = null;              /* active drag, see startDrag */
+    let deferredRefresh = false; /* a re-render was requested while dragging */
+
+    function gripHtml(kind, id, label) {
+      return '<button type="button" class="grip" data-grip="' + kind + '" data-grip-id="' + esc(id) +
+        '" aria-label="Flytta ' + esc(label) + '. Dra, eller använd piltangenterna upp och ned.">' + GRIP + "</button>";
+    }
+
+    function commitHeading(input) {
+      const id = input.getAttribute("data-heading");
+      const section = sections.find((s) => s.id === id);
+      if (!section) return;
+      const text = input.value.trim().slice(0, 40);
+      if (!text) { input.value = section.heading; return; }
+      if (text === section.heading) { input.value = text; return; }
+      dispatch({ type: "renameSection", id, heading: text });
+    }
+
+    /* Insert a new heading before section `beforeId` (null = at the end) and focus it for typing. */
+    function insertHeading(beforeId) {
+      const id = newId();
+      const op = { type: "addSection", section: { id, heading: "Ny rubrik" } };
+      if (beforeId) op.before = beforeId;
+      focusHeadingId = id;
+      dispatch(op);
+    }
+
+    function findItem(state, id) {
+      for (const s of state.sections) {
+        const index = s.items.findIndex((it) => it.id === id);
+        if (index >= 0) return { section: s, index, item: s.items[index] };
+      }
+      return null;
+    }
+
+    function moveItemTo(id, toSection, index, before) {
+      const found = findItem({ sections }, id);
+      const dest = sections.find((s) => s.id === toSection);
+      if (!found || !dest) return;
+      /* no-op if it would stay where it is */
+      if (found.section === dest) {
+        const rest = dest.items.filter((it) => it.id !== id);
+        const at = before ? rest.findIndex((it) => it.id === before) : -1;
+        const target = before ? (at >= 0 ? at : Math.min(index, rest.length)) : Math.min(index, rest.length);
+        if (target === found.index && !(before && at < 0)) return;
+      }
+      dispatch({ type: "moveItem", id, toSection, index, before: before || null });
+    }
+
+    function moveSectionTo(id, index, before) {
+      const from = sections.findIndex((s) => s.id === id);
+      if (from < 0) return;
+      const rest = sections.filter((s) => s.id !== id);
+      let at = before ? rest.findIndex((s) => s.id === before) : -1;
+      if (at < 0) at = before ? Math.min(index, rest.length) : Math.min(index, rest.length);
+      if (at === from) return;
+      dispatch({ type: "moveSection", id, index, before: before || null });
+    }
+
+    /* Keyboard fallback on a handle: ArrowUp / ArrowDown moves one step. */
+    function stepByKeyboard(kind, id, dir) {
+      armGripFocus(kind, id);
+      if (kind === "section") {
+        const i = sections.findIndex((s) => s.id === id);
+        const j = i + dir;
+        if (i < 0 || j < 0 || j >= sections.length) return;
+        if (dir < 0) moveSectionTo(id, j, sections[j].id);
+        else moveSectionTo(id, j, sections[j + 1] ? sections[j + 1].id : null);
+      } else {
+        const found = findItem({ sections }, id);
+        if (!found) return;
+        const si = sections.indexOf(found.section);
+        const items = found.section.items;
+        if (dir < 0) {
+          if (found.index > 0) moveItemTo(id, found.section.id, found.index - 1, items[found.index - 1].id);
+          else if (si > 0) { const prev = sections[si - 1]; moveItemTo(id, prev.id, prev.items.length, null); }
+          else return;
+        } else {
+          if (found.index < items.length - 1) moveItemTo(id, found.section.id, found.index + 1, items[found.index + 2] ? items[found.index + 2].id : null);
+          else if (si < sections.length - 1) { const next = sections[si + 1]; moveItemTo(id, next.id, 0, next.items[0] ? next.items[0].id : null); }
+          else return;
+        }
+      }
+    }
+    function armGripFocus(kind, id) {
+      focusGrip = { kind, id };
+      kbGrip = { kind, id };
+    }
+
+    let focusGrip = null;
+    let tookFocus = false;
+    let kbGrip = null;            /* handle moved with the keyboard; keeps focus across later re-renders (e.g. sync replies) */
+
+    function bindEditControls(list) {
+      list.querySelectorAll("input[data-heading]").forEach((input) => {
+        input.addEventListener("change", () => commitHeading(input));
+        input.addEventListener("blur", () => commitHeading(input));
+        input.addEventListener("keydown", (event) => {
+          if (event.key === "Enter") { event.preventDefault(); input.blur(); }
+        });
+        input.addEventListener("focus", () => {
+          if (input.value === "Ny rubrik") input.select();
+        });
+      });
+
+      list.querySelectorAll("[data-insert-before], #add-heading-end").forEach((button) => {
+        button.addEventListener("click", () => insertHeading(button.getAttribute("data-insert-before") || null));
+      });
+
+      list.querySelectorAll(".grip").forEach((grip) => {
+        grip.addEventListener("pointerdown", (event) => startDrag(event, grip));
+        grip.addEventListener("keydown", (event) => {
+          if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+            event.preventDefault();
+            stepByKeyboard(grip.dataset.grip, grip.dataset.gripId, event.key === "ArrowUp" ? -1 : 1);
+          }
+        });
+        grip.addEventListener("contextmenu", (event) => event.preventDefault());
+      });
+
+      if (focusHeadingId) {
+        tookFocus = true;
+        focusGrip = null;
+        const input = list.querySelector('input[data-heading="' + CSS.escape(focusHeadingId) + '"]');
+        focusHeadingId = null;
+        if (input) {
+          input.focus();
+          input.select();
+          input.scrollIntoView({ block: "center" });
+        }
+      }
+      if (!focusGrip && kbGrip && document.activeElement === document.body) focusGrip = kbGrip;
+      if (focusGrip) {
+        tookFocus = true;
+        const g = list.querySelector('.grip[data-grip="' + focusGrip.kind + '"][data-grip-id="' + CSS.escape(focusGrip.id) + '"]');
+        focusGrip = null;
+        if (g) { g.focus({ preventScroll: true }); g.scrollIntoView({ block: "nearest" }); }
+      }
+    }
+
+    /* ----- drag and drop with pointer events (touch, pen, mouse) ----- */
+
+    function startDrag(event, grip) {
+      if (dnd) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      event.preventDefault();
+      const kind = grip.dataset.grip;
+      const id = grip.dataset.gripId;
+      const el = kind === "section" ? grip.closest("section") : grip.closest(".row");
+      if (!el) return;
+      try { grip.setPointerCapture(event.pointerId); } catch { /* ignore */ }
+      dnd = {
+        kind, id, el, grip, pid: event.pointerId,
+        startY: event.clientY, y: event.clientY, active: false, target: null, raf: 0,
+      };
+      grip.addEventListener("pointermove", onDragMove);
+      grip.addEventListener("pointerup", onDragEnd);
+      grip.addEventListener("pointercancel", onDragCancel);
+    }
+
+    function activateDrag() {
+      dnd.active = true;
+      document.body.classList.add("dnd");
+      dnd.el.classList.add("dragging");
+      const line = document.createElement("div");
+      line.className = "drop-line";
+      line.hidden = true;
+      document.body.appendChild(line);
+      dnd.line = line;
+      if (navigator.vibrate) { try { navigator.vibrate(8); } catch { /* ignore */ } }
+      dnd.raf = requestAnimationFrame(autoScroll);
+    }
+
+    function onDragMove(event) {
+      if (!dnd || event.pointerId !== dnd.pid) return;
+      dnd.y = event.clientY;
+      const dy = dnd.y - dnd.startY;
+      if (!dnd.active) {
+        if (Math.abs(dy) < 4) return;
+        activateDrag();
+      }
+      event.preventDefault();
+      dnd.el.style.transform = "translateY(" + (dnd.y - dnd.startY) + "px)";
+      updateDropTarget();
+    }
+
+    function autoScroll() {
+      if (!dnd || !dnd.active) return;
+      const edge = 70;
+      const h = window.innerHeight;
+      let step = 0;
+      if (dnd.y < edge) step = -Math.ceil((edge - dnd.y) / 5);
+      else if (dnd.y > h - edge) step = Math.ceil((dnd.y - (h - edge)) / 5);
+      if (step) {
+        const before = window.scrollY;
+        window.scrollBy(0, step);
+        const moved = window.scrollY - before;
+        if (moved) {
+          /* keep the dragged element under the finger while the page scrolls */
+          dnd.startY -= moved;
+          dnd.el.style.transform = "translateY(" + (dnd.y - dnd.startY) + "px)";
+          updateDropTarget();
+        }
+      }
+      dnd.raf = requestAnimationFrame(autoScroll);
+    }
+
+    function sectionEls() {
+      return [...document.querySelectorAll("#list section[data-sid]")];
+    }
+
+    function showLine(top, left, right) {
+      const line = dnd.line;
+      line.hidden = false;
+      line.style.top = Math.round(top - 1) + "px";
+      line.style.left = Math.round(left) + "px";
+      line.style.width = Math.round(right - left) + "px";
+    }
+
+    function updateDropTarget() {
+      const y = dnd.y;
+      const secs = sectionEls();
+      document.querySelectorAll(".drop-into").forEach((e) => e.classList.remove("drop-into"));
+      if (!secs.length) { dnd.target = null; return; }
+
+      if (dnd.kind === "section") {
+        /* before the first heading whose middle is below the finger */
+        let before = null;
+        for (const s of secs) {
+          const head = s.querySelector(".section-head").getBoundingClientRect();
+          if (y < head.top + head.height / 2) { before = s; break; }
+        }
+        const others = secs.filter((s) => s !== dnd.el);
+        if (before) {
+          const head = before.querySelector(".section-head").getBoundingClientRect();
+          showLine(head.top - 4, head.left, head.right);
+        } else {
+          const last = secs[secs.length - 1].querySelector(".section-head").getBoundingClientRect();
+          showLine(last.bottom + 4, last.left, last.right);
+        }
+        const rest = others;
+        const index = before ? rest.indexOf(before) : rest.length;
+        dnd.target = { before: before ? before.dataset.sid : null, index: Math.max(0, index) };
+        return;
+      }
+
+      /* item: pick the section whose vertical span contains the finger (or the closest one) */
+      let host = null, best = Infinity;
+      for (const s of secs) {
+        const b = s.getBoundingClientRect();
+        const d = y < b.top ? b.top - y : y > b.bottom ? y - b.bottom : 0;
+        if (d < best) { best = d; host = s; }
+        if (d === 0) break;
+      }
+      const sid = host.dataset.sid;
+      const rows = [...host.querySelectorAll(".row")].filter((r) => r !== dnd.el);
+      let beforeRow = null;
+      for (const r of rows) {
+        const b = r.getBoundingClientRect();
+        if (y < b.top + b.height / 2) { beforeRow = r; break; }
+      }
+      const hostBox = host.getBoundingClientRect();
+      if (beforeRow) {
+        const b = beforeRow.getBoundingClientRect();
+        showLine(b.top, hostBox.left, hostBox.right);
+      } else if (rows.length) {
+        const b = rows[rows.length - 1].getBoundingClientRect();
+        showLine(b.bottom, hostBox.left, hostBox.right);
+      } else {
+        const head = host.querySelector(".section-head").getBoundingClientRect();
+        showLine(head.bottom + 2, hostBox.left, hostBox.right);
+        host.querySelector(".section-head").classList.add("drop-into");
+      }
+      dnd.target = { toSection: sid, before: beforeRow ? beforeRow.dataset.id : null, index: beforeRow ? rows.indexOf(beforeRow) : rows.length };
+    }
+
+    function endDrag(commit) {
+      if (!dnd) return;
+      const d = dnd;
+      dnd = null;
+      d.grip.removeEventListener("pointermove", onDragMove);
+      d.grip.removeEventListener("pointerup", onDragEnd);
+      d.grip.removeEventListener("pointercancel", onDragCancel);
+      if (d.raf) cancelAnimationFrame(d.raf);
+      if (d.active) {
+        d.el.style.transform = "";
+        d.el.classList.remove("dragging");
+        if (d.line) d.line.remove();
+        document.querySelectorAll(".drop-into").forEach((e) => e.classList.remove("drop-into"));
+        document.body.classList.remove("dnd");
+        if (commit && d.target) {
+          if (d.kind === "section") moveSectionTo(d.id, d.target.index, d.target.before);
+          else moveItemTo(d.id, d.target.toSection, d.target.index, d.target.before);
+        }
+      }
+      if (deferredRefresh) { deferredRefresh = false; renderedSig = null; refreshView(); }
+    }
+
+    function onDragEnd(event) { if (dnd && event.pointerId === dnd.pid) endDrag(true); }
+    function onDragCancel(event) { if (dnd && event.pointerId === dnd.pid) endDrag(false); }
 
     /* ---------- swipe right on a row: indent / outdent ---------- */
 
@@ -1218,7 +1700,7 @@
 
       row.addEventListener("pointerdown", (event) => {
         if (event.pointerType === "mouse" && event.button !== 0) return;
-        if (event.target.closest && event.target.closest(".del")) return;
+        if (event.target.closest && event.target.closest(".del, .grip, input")) return;
         pid = event.pointerId;
         sx = event.clientX;
         sy = event.clientY;
@@ -1264,6 +1746,7 @@
 
     function addHeading() {
       const input = document.getElementById("new-heading");
+      if (!input) { insertHeading(null); return; }
       const text = ((input && input.value) || "").trim();
       if (!text) {
         if (input) input.focus();
@@ -1327,6 +1810,10 @@
     function bindHooks() {
       if (hooksBound) return;
       hooksBound = true;
+      document.addEventListener("pointerdown", () => { kbGrip = null; }, true);
+      document.addEventListener("focusin", (event) => {
+        if (kbGrip && event.target !== document.body && !(event.target.classList && event.target.classList.contains("grip"))) kbGrip = null;
+      });
       document.getElementById("edit-toggle").addEventListener("click", () => {
         editing = !editing;
         render();
