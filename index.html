@@ -52,6 +52,8 @@
 
     * { box-sizing: border-box; }
 
+    html { overflow-anchor: none; }   /* the app keeps the view steady itself when the list is rebuilt */
+
     html, body {
       margin: 0;
       min-height: 100%;
@@ -114,7 +116,20 @@
       font-size: 14px;
       font-weight: 500;
       cursor: pointer;
+      display: grid;
+      justify-items: end;
+      align-items: center;
     }
+
+    /* invisible bold copy of the longer label reserves the width, so "Redigera" <-> "Klar" never moves the button */
+    #edit-toggle::before {
+      content: "Redigera";
+      grid-area: 1 / 1;
+      visibility: hidden;
+      font-weight: 600;
+    }
+
+    #edit-toggle > .edit-toggle-label { grid-area: 1 / 1; }
 
     #edit-toggle[aria-pressed="true"] {
       color: var(--accent);
@@ -637,7 +652,7 @@
       <div class="wrap">
         <div class="title-row">
           <h1>Packlista</h1>
-          <button type="button" id="edit-toggle" aria-pressed="false">Redigera</button>
+          <button type="button" id="edit-toggle" aria-pressed="false"><span class="edit-toggle-label">Redigera</span></button>
         </div>
         <div class="count-row"><p id="count"></p><span id="sync" role="status" aria-live="off" data-s="busy">Synkar…</span></div>
         <div class="meter" aria-hidden="true"><span id="meter"></span></div>
@@ -1177,9 +1192,96 @@
       editing = on;
       document.body.classList.toggle("editing", editing);
       const toggle = document.getElementById("edit-toggle");
-      toggle.textContent = editing ? "Klar" : "Redigera";
+      (toggle.querySelector(".edit-toggle-label") || toggle).textContent = editing ? "Klar" : "Redigera";
       toggle.setAttribute("aria-pressed", editing ? "true" : "false");
     }
+
+    /* ---------- steady view when switching edit mode on/off ----------
+       Edit mode adds a hint, "+ Rubrik" buttons, "Ny rad" boxes and handles, so everything
+       below moves. Before the switch, remember the first row or heading that is (partly)
+       visible below the sticky header and where it is on screen; after the re-render,
+       scroll so that the same element is back at the same place. */
+    function captureViewAnchor() {
+      const header = document.querySelector("#app header");
+      const headerBottom = header ? header.getBoundingClientRect().bottom : 0;
+      const candidates = [];
+      document.querySelectorAll("#list > section[data-sid]").forEach((section) => {
+        const head = section.querySelector(".section-head");
+        if (head) candidates.push({ kind: "section", id: section.dataset.sid, el: head });
+        section.querySelectorAll(".row[data-id]").forEach((row) => {
+          candidates.push({ kind: "item", id: row.dataset.id, el: row });
+        });
+      });
+      for (const c of candidates) {
+        const rect = c.el.getBoundingClientRect();
+        if (rect.bottom > headerBottom + 1 && rect.top < window.innerHeight) {
+          return { kind: c.kind, id: c.id, top: rect.top, scrollY: window.scrollY };
+        }
+      }
+      return null;
+    }
+
+    function findViewAnchor(anchor) {
+      if (anchor.kind === "item") {
+        return document.querySelector('#list .row[data-id="' + CSS.escape(anchor.id) + '"]');
+      }
+      const section = document.querySelector('#list > section[data-sid="' + CSS.escape(anchor.id) + '"]');
+      return section ? section.querySelector(".section-head") : null;
+    }
+
+    function restoreViewAnchor(anchor) {
+      if (!anchor) return;
+      const el = findViewAnchor(anchor);
+      if (!el) return;
+      for (let pass = 0; pass < 3; pass++) {
+        const delta = el.getBoundingClientRect().top - anchor.top;
+        if (Math.abs(delta) < 0.5) break;
+        const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+        const target = Math.min(max, Math.max(0, window.scrollY + delta));
+        if (Math.abs(target - window.scrollY) < 0.01) {
+          /* Cannot scroll further (e.g. at the very top in edit mode, where the hint and
+             "+ Rubrik" above the first heading have nowhere to go). Keep the anchor steady
+             relative to the content by shifting the list instead, and undo that shift as
+             soon as the user scrolls or leaves edit mode. */
+          setViewShift(viewShift + (anchor.top - el.getBoundingClientRect().top), anchor.scrollY);
+          break;
+        }
+        window.scrollTo({ top: target, left: window.scrollX, behavior: "instant" });
+      }
+    }
+
+    let viewShift = 0;          /* extra padding-top on the list while a clamped anchor is compensated */
+    let viewShiftBaseY = 0;
+    function setViewShift(px, baseY) {
+      viewShift = Math.round(px * 100) / 100;
+      viewShiftBaseY = baseY;
+      /* padding, not margin: a margin would collapse with the first section's margin-top */
+      document.getElementById("list").style.paddingTop = viewShift ? viewShift + "px" : "";
+    }
+    function clearViewShift() {
+      if (viewShift) setViewShift(0, 0);
+    }
+    let adjustingShiftScroll = false;
+    window.addEventListener("scroll", () => {
+      if (!viewShift || adjustingShiftScroll) return;
+      const moved = window.scrollY - viewShiftBaseY;
+      if (Math.abs(moved) < 0.5) return;
+      if (viewShift > 0 && moved > 0 && viewShiftBaseY === 0) {
+        /* Scrolling down into the compensating gap: shrink the gap by the same amount (and
+           keep any scroll beyond it), so the rows follow the finger without jumping. */
+        const y = window.scrollY;
+        const before = viewShift;
+        const rest = before - y;
+        setViewShift(rest > 0.5 ? rest : 0, 0);
+        adjustingShiftScroll = true;
+        window.scrollTo({ top: rest > 0.5 ? 0 : y - before, left: window.scrollX, behavior: "instant" });
+        adjustingShiftScroll = false;
+        viewShiftBaseY = 0;
+        return;
+      }
+      /* the shift only makes sense while the page stays where the clamp happened */
+      clearViewShift();
+    }, { passive: true });
 
     /* Recompute what is shown from the server state plus unsent changes. Re-render the
        list only when its structure changed; otherwise just repaint the ticks. */
@@ -1815,8 +1917,11 @@
         if (kbGrip && event.target !== document.body && !(event.target.classList && event.target.classList.contains("grip"))) kbGrip = null;
       });
       document.getElementById("edit-toggle").addEventListener("click", () => {
+        const anchor = captureViewAnchor();
+        clearViewShift();
         editing = !editing;
         render();
+        restoreViewAnchor(anchor);
       });
       document.getElementById("cancel").addEventListener("click", closeSheet);
       document.getElementById("confirm").addEventListener("click", () => {
